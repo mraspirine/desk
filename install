@@ -18,6 +18,7 @@ fetch() {   # <link> <file> <sha256>: goes on from where it stopped, also after 
     code=0   # curl's own --retry goes back to where this one began, so each try is a new curl
     http="$(curl -fL --progress-bar --connect-timeout 20 --speed-limit 1000 --speed-time 30 -C - -o "$2" -w '%{http_code}' "$1")" || code=$?
     if right "$2" "$3"; then return 0; fi
+    [ "$code" != 23 ] || stop "เขียนไฟล์ลงเครื่องไม่ได้ ที่ว่างน่าจะเต็ม: ลบไฟล์ที่ไม่ใช้ $again"
     if [ "$code" = 0 ] || [ "$code" = 33 ] || [ "$http" = 416 ]; then   # whole but not the right one (an older version), or it cannot go on
       rm -f "$2"; wrong=$((wrong + 1)); [ "$wrong" -lt 3 ] || return 1
     else
@@ -42,7 +43,8 @@ main() {   # all of it is read before any of it runs: a line cut off half-way do
   [ "$(uname -m)" = arm64 ] || stop "Desk ใช้ได้กับ Mac ชิป Apple (M1 ขึ้นไป) เท่านั้น"
   [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 15 ] || stop "Desk ใช้ได้กับ macOS 15 (Sequoia) ขึ้นไป: อัปเดต macOS ก่อน $again"
   local need=2 free
-  [ -d "$HOME/visai-models/src" ] || need=4
+  # what an earlier try fetched of the model already has its space
+  [ -d "$HOME/visai-models/src" ] || need=$((4 - $({ du -sk "$HOME/.visai-models.part" 2>/dev/null || true; } | awk '{k = $1} END {print int(k / 1000000)}')))
   free=$(($(df -k "$HOME" | awk 'NR==2 {print $4}') / 1000000))
   [ "$free" -ge "$need" ] || stop "ที่ว่างไม่พอ: ต้องมี $need GB ตอนนี้เหลือ $free GB ลบไฟล์ที่ไม่ใช้ก่อน $again"
   local last data="$HOME/Library/Application Support/MeetingTranscriber"     # as in team-install.sh, which looks again before it closes anything
