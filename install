@@ -1,0 +1,100 @@
+#!/bin/bash
+# The one line a teammate pastes into Terminal: curl -fsSL <link of this file> | bash ("line" in team-links.json)
+# It gets Claude Code when there is none and asks for its login, then fetches the newest Desk (the same feed Desk updates from), the speech
+# model from its makers (model.txt in the version lists its big files), and runs that version's own install.sh. Files that curl fetches carry
+# no "downloaded" mark, so macOS asks nothing on the way.
+# Run again after a stop: what was fetched is kept and goes on from there. tools/pack.sh fills in the link and puts it on GitHub.
+# Tests (api/tests/test_team_get.py) give their own links and pause in TEAM_*.
+FEED="${TEAM_FEED:-https://mraspirine.github.io/desk/latest.json}"
+
+say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+stop() { printf '\nหยุด: %s\n' "$*" >&2; exit 1; }
+
+right() { [ -f "$1" ] && [ "$(shasum -a 256 "$1" | cut -d' ' -f1)" = "$2" ]; }
+fetch() {   # <link> <file> <sha256>: goes on from where it stopped, also after a new start of this line
+  local http code wrong=0
+  for _ in $(seq 20); do
+    if right "$2" "$3"; then return 0; fi
+    code=0   # curl's own --retry goes back to where this one began, so each try is a new curl
+    http="$(curl -fL --progress-bar --connect-timeout 20 --speed-limit 1000 --speed-time 30 -C - -o "$2" -w '%{http_code}' "$1")" || code=$?
+    if right "$2" "$3"; then return 0; fi
+    if [ "$code" = 0 ] || [ "$code" = 33 ] || [ "$http" = 416 ]; then   # whole but not the right one (an older version), or it cannot go on
+      rm -f "$2"; wrong=$((wrong + 1)); [ "$wrong" -lt 3 ] || return 1
+    else
+      echo "การโหลดสะดุด กำลังต่อจากเดิม"; sleep "${TEAM_PAUSE:-5}"
+    fi
+  done
+  return 1
+}
+
+claude_at() {
+  local c
+  for c in "$HOME/.local/bin/claude" /opt/homebrew/bin/claude /usr/local/bin/claude "$(/bin/zsh -lic 'whence -p claude' 2>/dev/null </dev/null | tail -1)"; do
+    if [ -x "$c" ]; then echo "$c"; return 0; fi
+  done
+  return 1
+}
+logged_out() { case "$("$1" auth status --json </dev/null 2>/dev/null)" in *'"loggedIn": false'*|*'"loggedIn":false'*) return 0 ;; esac; return 1; }
+
+main() {   # all of it is read before any of it runs: a line cut off half-way does nothing
+  set -euo pipefail
+  local again="แล้ววางคำสั่งเดิมอีกครั้ง"
+  [ "$(uname -m)" = arm64 ] || stop "Desk ใช้ได้กับ Mac ชิป Apple (M1 ขึ้นไป) เท่านั้น"
+  [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 15 ] || stop "Desk ใช้ได้กับ macOS 15 (Sequoia) ขึ้นไป: อัปเดต macOS ก่อน $again"
+  local need=2 free
+  [ -d "$HOME/visai-models/src" ] || need=4
+  free=$(($(df -k "$HOME" | awk 'NR==2 {print $4}') / 1000000))
+  [ "$free" -ge "$need" ] || stop "ที่ว่างไม่พอ: ต้องมี $need GB ตอนนี้เหลือ $free GB ลบไฟล์ที่ไม่ใช้ก่อน $again"
+  local last data="$HOME/Library/Application Support/MeetingTranscriber"     # as in team-install.sh, which looks again before it closes anything
+  last="$(ls -t "$data/recordings/"* 2>/dev/null | head -1 || true)"
+  if { [ -n "$last" ] && [ $(($(date +%s) - $(stat -f %m "$last"))) -lt 60 ]; } \
+     || grep -qE '"state" *: *"(waiting|transcribing|diarizing|generatingProtocol)"' "$data/ipc/pipeline_queue.json" 2>/dev/null; then
+    stop "กำลังประชุมหรือกำลังถอดความอยู่: รอจนเสร็จ $again"
+  fi
+  caffeinate -i -w $$ & disown
+
+  say "1/3 Claude Code (คนเขียนสรุปประชุม)"
+  local claude
+  if ! claude="$(claude_at)"; then
+    echo "เครื่องนี้ยังไม่มี กำลังติดตั้งให้ ระหว่างโหลดหน้าจอจะนิ่ง"
+    curl -fsSL https://claude.ai/install.sh | bash || stop "ติดตั้ง Claude Code ไม่สำเร็จ: เช็กอินเทอร์เน็ต $again"
+    claude="$(claude_at)" || stop "ติดตั้ง Claude Code แล้วแต่หาไม่เจอ: เปิด Terminal ใหม่ $again"
+  fi
+  if logged_out "$claude"; then
+    echo "กำลังเปิดเบราว์เซอร์ให้ล็อกอินด้วยบัญชี Claude ของคุณ (ต้องเป็นแบบเสียเงิน เช่น Pro, Max หรือ Team)"
+    "$claude" auth login || true
+    ! logged_out "$claude" || stop "ยังไม่ได้ล็อกอิน Claude: ล็อกอินให้เสร็จในเบราว์เซอร์ $again"
+  fi
+  echo "พร้อมแล้ว จากนี้ไม่ต้องทำอะไร รอจนขึ้นว่าเสร็จ"
+
+  say "2/3 โหลดไฟล์"
+  local box="$HOME/Library/Caches/Desk-install" feed url sum short="โหลดไม่ครบ: อินเทอร์เน็ตหลุด หรือที่เก็บไฟล์ไม่ให้โหลดชั่วคราว รอสักพัก $again จะโหลดต่อจากเดิม"
+  mkdir -p "$box"
+  feed="$(curl -fsSL --connect-timeout 20 --retry 5 --retry-all-errors "$FEED")" || stop "ต่ออินเทอร์เน็ตไม่ได้: เช็กก่อน $again"
+  url="$(printf %s "$feed" | plutil -extract url raw -o - -)" && sum="$(printf %s "$feed" | plutil -extract sha256 raw -o - -)" \
+    || stop "ที่เก็บไฟล์ไม่ให้โหลดตอนนี้: รอสักพัก $again"
+  echo "Desk และตัวอัดเสียง (110 MB)"
+  fetch "$url" "$box/Desk.zip" "$sum" || stop "$short"
+  rm -rf "$box/new"
+  ditto -x -k "$box/Desk.zip" "$box/new"
+  if [ ! -d "$HOME/visai-models/src" ]; then
+    echo "โมเดลภาษาไทย (1.8 GB ครั้งแรกครั้งเดียว แถบด้านล่างจะวิ่งหลายรอบ)"
+    local part="$HOME/.visai-models.part" big link
+    mkdir -p "$part/visai-openspeech-offline-flash-preview"
+    ditto "$box/new"/*/model "$part"
+    while read -r big link <&3; do
+      fetch "$link" "$part/visai-openspeech-offline-flash-preview/$(basename "$link")" "$big" || stop "$short"
+    done 3< "$(echo "$box/new"/*/model.txt)"
+    mv "$part" "$HOME/visai-models"
+  fi
+
+  say "3/3 ติดตั้ง"
+  bash "$box/new"/*/install.sh "$box/new" || exit 1     # it has said why
+  rm -rf "$box"
+  say "เสร็จแล้ว Desk เปิดอยู่ ปิดหน้าต่างนี้ได้"
+}
+
+# the questions (Claude's login) are answered at the keyboard, not by what curl pipes in. By the terminal's own name: Claude Code stops at
+# /dev/tty ("EINVAL: invalid argument, kqueue"), which macOS cannot watch
+KEYS="/dev/$(ps -o tty= -p $$ | tr -d ' ')"
+if { : <"$KEYS"; } 2>/dev/null; then main <"$KEYS"; else main </dev/null; fi
