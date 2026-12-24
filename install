@@ -5,7 +5,7 @@
 # no "downloaded" mark, so macOS asks nothing on the way.
 # Run again after a stop: what was fetched is kept and goes on from there. tools/pack.sh fills in the link and puts it on GitHub.
 # Tests (api/tests/test_team_get.py) give their own links and pause in TEAM_*.
-FEED="${TEAM_FEED:-https://mraspirine.github.io/desk/latest.json}"
+FEED="${TEAM_FEED:-https://mraspirine.github.io/lazer/latest.json}"
 
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 stop() { printf '\nหยุด: %s\n' "$*" >&2; exit 1; }
@@ -40,8 +40,8 @@ logged_out() { case "$("$1" auth status --json </dev/null 2>/dev/null)" in *'"lo
 main() {   # all of it is read before any of it runs: a line cut off half-way does nothing
   set -euo pipefail
   local again="แล้ววางคำสั่งเดิมอีกครั้ง"
-  [ "$(uname -m)" = arm64 ] || stop "Desk ใช้ได้กับ Mac ชิป Apple (M1 ขึ้นไป) เท่านั้น"
-  [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 15 ] || stop "Desk ใช้ได้กับ macOS 15 (Sequoia) ขึ้นไป: อัปเดต macOS ก่อน $again"
+  [ "$(uname -m)" = arm64 ] || stop "Lazer ใช้ได้กับ Mac ชิป Apple (M1 ขึ้นไป) เท่านั้น"
+  [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 15 ] || stop "Lazer ใช้ได้กับ macOS 15 (Sequoia) ขึ้นไป: อัปเดต macOS ก่อน $again"
   local need=2 free
   # what an earlier try fetched of the model already has its space
   [ -d "$HOME/visai-models/src" ] || need=$((4 - $({ du -sk "$HOME/.visai-models.part" 2>/dev/null || true; } | awk '{k = $1} END {print int(k / 1000000)}')))
@@ -75,10 +75,10 @@ main() {   # all of it is read before any of it runs: a line cut off half-way do
   feed="$(curl -fsSL --connect-timeout 20 --retry 5 --retry-all-errors "$FEED")" || stop "ต่ออินเทอร์เน็ตไม่ได้: เช็กก่อน $again"
   url="$(printf %s "$feed" | plutil -extract url raw -o - -)" && sum="$(printf %s "$feed" | plutil -extract sha256 raw -o - -)" \
     || stop "ที่เก็บไฟล์ไม่ให้โหลดตอนนี้: รอสักพัก $again"
-  echo "Desk และตัวอัดเสียง (110 MB)"
-  fetch "$url" "$box/Desk.zip" "$sum" || stop "$short"
+  echo "Lazer และตัวอัดเสียง (110 MB)"
+  fetch "$url" "$box/Lazer.zip" "$sum" || stop "$short"
   rm -rf "$box/new"
-  ditto -x -k "$box/Desk.zip" "$box/new"
+  ditto -x -k "$box/Lazer.zip" "$box/new"
   if [ ! -d "$HOME/visai-models/src" ]; then
     echo "โมเดลภาษาไทย (1.8 GB ครั้งแรกครั้งเดียว แถบด้านล่างจะวิ่งหลายรอบ)"
     local part="$HOME/.visai-models.part" big link
@@ -93,7 +93,7 @@ main() {   # all of it is read before any of it runs: a line cut off half-way do
   say "3/3 ติดตั้ง"
   bash "$box/new"/*/install.sh "$box/new" || exit 1     # it has said why
   rm -rf "$box"
-  say "เสร็จแล้ว Desk เปิดอยู่ ปิดหน้าต่างนี้ได้"
+  say "เสร็จแล้ว Lazer เปิดอยู่ ปิดหน้าต่างนี้ได้"
 }
 
 # the questions (Claude's login) are answered at the keyboard, not by what curl pipes in. By the terminal's own name: Claude Code stops at
